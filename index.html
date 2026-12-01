@@ -960,6 +960,15 @@
         .amount-slider:active::-webkit-slider-thumb { cursor: grabbing; }
         .amount-slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 4px color-mix(in srgb, var(--slider-c, var(--accent)) 30%, transparent); }
         .values-hidden .amount-slider { filter: blur(5px); }
+        .amount-slider:disabled { opacity: .35; cursor: not-allowed; }
+        .amount-slider:disabled::-webkit-slider-thumb { cursor: not-allowed; }
+        .amount-slider:disabled::-moz-range-thumb { cursor: not-allowed; }
+        .expenses-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .slider-lock-btn {
+            font: inherit; font-size: .8rem; font-weight: 600; padding: 6px 12px; border-radius: 999px;
+            border: 1px solid var(--track); background: var(--surface); color: var(--text); cursor: pointer;
+        }
+        .slider-lock-btn.unlocked { border-color: var(--accent); color: var(--accent); }
     </style>
 </head>
 <body>
@@ -1152,7 +1161,11 @@
             <div class="collapse-body">
         <div class="main-content">
             <div class="expenses-section">
-                <h2>Expenses</h2>
+                <div class="expenses-head">
+                    <h2>Expenses</h2>
+                    <button type="button" id="slider-lock-btn" class="slider-lock-btn"
+                        title="Sliders are locked so a stray tap can't change an amount. Click to unlock.">🔒 Sliders locked</button>
+                </div>
                 <div class="table-wrap">
                     <table>
                         <thead>
@@ -1432,6 +1445,7 @@
 
         /* ================= State ================= */
         let expenses = [];
+        let slidersLocked = true; // expense-table sliders start locked (see setSlidersLocked)
         let transactions = [];
         let goals = [];
         let snapshots = [];
@@ -2027,6 +2041,7 @@
                             <input type="range" class="amount-slider" data-field="amount-slider" min="0"
                                 max="${sliderMax(expense.amount)}" step="${sliderStep(sliderMax(expense.amount))}" value="${expense.amount || 0}"
                                 style="--slider-c:${color}; --slider-p:${Math.min(100, (expense.amount || 0) / sliderMax(expense.amount) * 100)}%"
+                                ${slidersLocked ? 'disabled' : ''}
                                 aria-label="Adjust ${escapeHtml(expense.category)} amount">
                             <select class="freq-select" data-field="frequency" aria-label="How often">${frequencyOptions(expense.frequency)}</select>
                             ${(expense.frequency || 'monthly') !== 'monthly'
@@ -3283,6 +3298,26 @@
         });
 
         /* ----- Amount sliders in the expenses table ----- */
+        /* Sliders start locked so an accidental tap/drag (e.g. while scrolling on a phone)
+           can't change and save an amount. They re-lock after 30s without slider use. */
+        let sliderRelockTimer = null;
+        const SLIDER_RELOCK_MS = 30000;
+        const sliderLockBtn = document.getElementById('slider-lock-btn');
+        function setSlidersLocked(locked) {
+            slidersLocked = locked;
+            clearTimeout(sliderRelockTimer);
+            expensesTbody.querySelectorAll('.amount-slider').forEach(s => { s.disabled = locked; });
+            if (sliderLockBtn) {
+                sliderLockBtn.textContent = locked ? '🔒 Sliders locked' : '🔓 Sliders unlocked';
+                sliderLockBtn.classList.toggle('unlocked', !locked);
+                sliderLockBtn.setAttribute('aria-pressed', String(!locked));
+                sliderLockBtn.title = locked
+                    ? "Sliders are locked so a stray tap can't change an amount. Click to unlock."
+                    : 'Click to lock the sliders. They also lock again after 30 seconds without use.';
+            }
+            if (!locked) sliderRelockTimer = setTimeout(() => setSlidersLocked(true), SLIDER_RELOCK_MS);
+        }
+        if (sliderLockBtn) sliderLockBtn.addEventListener('click', () => setSlidersLocked(!slidersLocked));
         function sliderMax(amount) {
             return Math.max(500, Math.ceil((amount || 0) * 2.5 / 100) * 100);
         }
@@ -3298,6 +3333,7 @@
                 return;
             }
             if (e.target.dataset.field !== 'amount-slider') return;
+            if (!slidersLocked) setSlidersLocked(false); // restart the 30s auto-lock timer
             const row = e.target.closest('tr');
             const text = row && row.querySelector('[data-field="amount"]');
             if (text) text.value = formatNumber(Number(e.target.value));
